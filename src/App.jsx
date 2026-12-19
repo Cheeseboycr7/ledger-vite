@@ -1,61 +1,32 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
-  Plus, X, TrendingUp, TrendingDown, Search, Pencil, Download, Upload,
-  Repeat, ChevronLeft, ChevronRight, Sun, Moon, Undo2, Wallet, AlertTriangle,
+  Plus, X, TrendingUp, TrendingDown, Search, Download, Upload, Repeat,
+  ChevronLeft, ChevronRight, Sun, Moon, Monitor, Undo2, Wallet, AlertTriangle,
+  Home, List, PiggyBank, Settings, Trash2, Smartphone,
 } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
-/* Theme                                                               */
+/* Constants & helpers                                                 */
 /* ------------------------------------------------------------------ */
-const LIGHT = {
-  paper: "#F7F3EB",
-  paperLine: "#E1D8C2",
-  ink: "#1E293B",
-  inkSoft: "#6B7280",
-  inkFaint: "#9A9488",
-  income: "#2F6B4F",
-  incomeSoft: "#E4EEE7",
-  expense: "#A63D2F",
-  expenseSoft: "#F3E5E1",
-  gold: "#B8923A",
-  card: "#FFFDF8",
-  margin: "#C24A3C",
-};
-
-const DARK = {
-  paper: "#15181E",
-  paperLine: "#2C323C",
-  ink: "#EDE8DC",
-  inkSoft: "#A3A9B5",
-  inkFaint: "#707682",
-  income: "#5FB68A",
-  incomeSoft: "#1D2E26",
-  expense: "#E07A6B",
-  expenseSoft: "#34211E",
-  gold: "#D4AE5A",
-  card: "#1C2028",
-  margin: "#C24A3C",
-};
+const THEME_COLORS = { light: "#F7F3EB", dark: "#15181E" };
 
 const CHART_COLORS = [
   "#B8923A", "#2F6B4F", "#A63D2F", "#3B6EA5", "#7A5195",
   "#D08C3C", "#4C9A9A", "#8C6D46", "#C2547A", "#6B7A3A", "#5A6C8F", "#9A9488",
 ];
 
-/* ------------------------------------------------------------------ */
-/* Constants & helpers                                                 */
-/* ------------------------------------------------------------------ */
 const INCOME_CATEGORIES = ["Salary", "Freelance", "Investment", "Gift"];
 const EXPENSE_CATEGORIES = [
   "Food", "Transport", "Housing", "Utilities",
   "Entertainment", "Health", "Shopping", "Other",
 ];
 const CATEGORIES = [...INCOME_CATEGORIES, ...EXPENSE_CATEGORIES];
+const catColor = (cat) =>
+  CHART_COLORS[Math.max(0, CATEGORIES.indexOf(cat)) % CHART_COLORS.length];
 
 const CURRENCIES = ["USD", "EUR", "GBP", "ZAR", "NGN", "KES", "INR", "JPY", "CAD", "AUD"];
 
 const uid = () => Math.random().toString(36).slice(2, 10);
-
 const pad = (n) => String(n).padStart(2, "0");
 const localISO = (d = new Date()) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -75,10 +46,20 @@ const monthLabel = (key, short = false) => {
   });
 };
 
-const fmtDate = (iso) => {
-  const d = new Date(iso + "T00:00:00");
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const dayLabel = (iso) => {
+  const yest = new Date();
+  yest.setDate(yest.getDate() - 1);
+  if (iso === localISO()) return "Today";
+  if (iso === localISO(yest)) return "Yesterday";
+  return new Date(iso + "T00:00:00").toLocaleDateString(undefined, {
+    weekday: "short", day: "numeric", month: "short",
+  });
 };
+
+const shortDate = (iso) =>
+  new Date(iso + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+const parseAmount = (s) => parseFloat(String(s).replace(",", "."));
 
 const makeSeed = () => {
   const mk = currentMonthKey();
@@ -107,7 +88,7 @@ const writeStore = (key, value) => {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // ignore storage failure, keep working in-memory
+    // storage full or blocked: keep working in memory
   }
 };
 
@@ -120,10 +101,18 @@ const downloadFile = (filename, content, mime) => {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 const csvCell = (v) => `"${String(v).replace(/"/g, '""')}"`;
+
+const vibrate = (ms = 10) => {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    // not supported
+  }
+};
 
 /* Create entries for any recurring templates that are due. */
 function applyRecurring(templates) {
@@ -160,75 +149,304 @@ function applyRecurring(templates) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Styles                                                              */
+/* ------------------------------------------------------------------ */
+const CSS = `
+.app {
+  --paper:#F7F3EB; --line:#E1D8C2; --ink:#1E293B; --soft:#6B7280; --faint:#8A8478;
+  --income:#2F6B4F; --income-soft:#E4EEE7; --expense:#A63D2F; --expense-soft:#F3E5E1;
+  --gold:#B8923A; --card:#FFFDF8; --margin:#C24A3C; --shadow:0 6px 20px rgba(30,41,59,.18);
+  font-family:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  background:var(--paper); color:var(--ink);
+  min-height:100vh; min-height:100dvh;
+  -webkit-tap-highlight-color:transparent;
+}
+.app[data-theme="dark"] {
+  --paper:#15181E; --line:#2C323C; --ink:#EDE8DC; --soft:#A3A9B5; --faint:#8B919D;
+  --income:#5FB68A; --income-soft:#1D2E26; --expense:#E07A6B; --expense-soft:#34211E;
+  --gold:#D4AE5A; --card:#1C2028; --margin:#C24A3C; --shadow:0 6px 20px rgba(0,0,0,.5);
+}
+.app *, .app *::before, .app *::after { box-sizing:border-box; }
+.app button, .app input, .app select { font-family:inherit; color:inherit; }
+.app button { cursor:pointer; touch-action:manipulation; -webkit-user-select:none; user-select:none; }
+.app button:disabled { opacity:.4; cursor:default; }
+.app :focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+.mono { font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace; }
+.serif { font-family:'Fraunces',Georgia,serif; }
+
+/* top bar */
+.topbar { position:sticky; top:0; z-index:20; background:var(--paper);
+  border-bottom:1px solid var(--line);
+  padding:calc(env(safe-area-inset-top) + 8px) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left)); }
+.topbar-inner { max-width:820px; margin:0 auto; display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:44px; }
+.brand h1 { margin:0; font-family:'Fraunces',Georgia,serif; font-weight:700; font-size:22px; letter-spacing:-.01em; line-height:1.1; }
+.brand p { margin:2px 0 0; font-size:11.5px; color:var(--soft); display:none; }
+.month-nav { display:flex; align-items:center; }
+.month-label { min-width:118px; text-align:center; background:transparent; border:none; padding:10px 4px;
+  font-family:'Fraunces',Georgia,serif; font-weight:700; font-size:17px; border-radius:8px; }
+.icon-btn { width:44px; height:44px; display:inline-flex; align-items:center; justify-content:center;
+  background:transparent; border:none; border-radius:50%; color:var(--soft); }
+.icon-btn:active:not(:disabled) { background:var(--line); }
+
+/* content */
+.content { max-width:820px; margin:0 auto;
+  padding:16px max(16px, env(safe-area-inset-right)) calc(150px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+.stack { display:flex; flex-direction:column; gap:16px; }
+.grid-2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(290px,1fr)); gap:16px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+.eyebrow { margin:0 0 12px; font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--soft); font-weight:600; }
+.muted { color:var(--soft); font-size:13px; }
+.empty { margin:10px 0; font-size:13px; color:var(--faint); }
+
+.chips { display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; padding:2px 0; -webkit-overflow-scrolling:touch; }
+.chips::-webkit-scrollbar { display:none; }
+.chip { flex:0 0 auto; min-height:36px; padding:0 14px; border-radius:999px; border:1px solid var(--line);
+  background:transparent; color:var(--soft); font-size:13px; font-weight:500; display:inline-flex; align-items:center; gap:6px; }
+.chip.active { background:var(--ink); border-color:var(--ink); color:var(--paper); }
+.chip .dot { width:8px; height:8px; border-radius:50%; }
+
+/* hero */
+.hero { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--margin); border-radius:12px; padding:20px 18px; }
+.hero-balance { margin:0; font-family:'IBM Plex Mono',ui-monospace,monospace; font-weight:600; font-size:clamp(28px,9vw,40px); line-height:1.1; word-break:break-word; }
+.hero-balance.neg { color:var(--expense); }
+.stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:18px; padding-top:16px; border-top:1px dashed var(--line); }
+.stat-label { display:flex; align-items:center; gap:5px; font-size:10.5px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
+.stat-value { margin:4px 0 0; font-family:'IBM Plex Mono',ui-monospace,monospace; font-size:clamp(12.5px,3.6vw,16px); font-weight:500; word-break:break-word; }
+
+.alert { display:flex; gap:10px; align-items:flex-start; background:var(--expense-soft); border:1px solid var(--expense);
+  color:var(--expense); border-radius:10px; padding:10px 12px; font-size:13px; }
+
+/* rows */
+.kv { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-bottom:1px solid var(--line); font-size:13.5px; }
+.kv:last-child { border-bottom:none; }
+.kv span:first-child { color:var(--soft); }
+.kv span:last-child { text-align:right; }
+.group-head { display:flex; justify-content:space-between; align-items:baseline; padding:14px 4px 6px; font-size:12px; color:var(--soft); font-weight:600; letter-spacing:.04em; text-transform:uppercase; }
+.tx-list { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+.tx { width:100%; display:flex; align-items:center; gap:12px; padding:12px 14px; min-height:60px; text-align:left;
+  background:transparent; border:none; border-bottom:1px solid var(--line); }
+.tx:last-child { border-bottom:none; }
+.tx:active { background:var(--line); }
+.avatar { flex:0 0 auto; width:38px; height:38px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+  color:#fff; font-weight:600; font-size:14px; }
+.tx-main { flex:1; min-width:0; }
+.tx-title { font-size:14.5px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tx-sub { font-size:12px; color:var(--soft); margin-top:2px; display:flex; align-items:center; gap:6px; }
+.tx-amt { flex:0 0 auto; font-family:'IBM Plex Mono',ui-monospace,monospace; font-size:14.5px; font-weight:500; }
+.income { color:var(--income); }
+.expense { color:var(--expense); }
+
+/* inputs */
+.field { width:100%; min-height:48px; padding:10px 12px; font-size:16px; background:transparent;
+  border:1.5px solid var(--line); border-radius:10px; color:var(--ink); outline:none; }
+.field:focus { border-color:var(--gold); }
+.field::placeholder { color:var(--faint); }
+select.field { appearance:auto; }
+.field-row { display:flex; gap:10px; flex-wrap:wrap; }
+.field-row > * { flex:1 1 140px; }
+.search-wrap { position:relative; flex:1 1 180px; }
+.search-wrap svg { position:absolute; left:12px; top:50%; transform:translateY(-50%); color:var(--faint); pointer-events:none; }
+.search-wrap .field { padding-left:38px; }
+
+.seg { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:4px; background:var(--line); padding:4px; border-radius:12px; }
+.seg button { min-height:40px; border:none; border-radius:9px; background:transparent; color:var(--soft); font-weight:500; font-size:14px;
+  display:flex; align-items:center; justify-content:center; gap:6px; }
+.seg button.active { background:var(--card); color:var(--ink); box-shadow:0 1px 3px rgba(0,0,0,.15); }
+.seg button.active.is-income { color:var(--income); }
+.seg button.active.is-expense { color:var(--expense); }
+
+.btn { min-height:48px; padding:0 18px; border-radius:12px; border:1.5px solid var(--line); background:transparent;
+  font-size:15px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+.btn-primary { background:var(--ink); border-color:var(--ink); color:var(--paper); width:100%; }
+.btn-primary.is-income { background:var(--income); border-color:var(--income); color:#fff; }
+.btn-primary.is-expense { background:var(--expense); border-color:var(--expense); color:#fff; }
+.btn-danger { color:var(--expense); border-color:var(--expense); }
+.btn-block { width:100%; justify-content:flex-start; font-weight:500; }
+
+.toggle-row { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:48px; cursor:pointer; }
+.switch { position:relative; width:46px; height:28px; border-radius:999px; background:var(--line); border:none; padding:0; flex:0 0 auto; transition:background .15s; }
+.switch::after { content:""; position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%; background:#fff; transition:transform .15s; box-shadow:0 1px 3px rgba(0,0,0,.3); }
+.switch[aria-checked="true"] { background:var(--income); }
+.switch[aria-checked="true"]::after { transform:translateX(18px); }
+
+/* budgets */
+.progress { height:8px; background:var(--line); border-radius:999px; overflow:hidden; margin-top:10px; }
+.progress > div { height:100%; border-radius:999px; transition:width .3s ease; }
+.budget-top { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.budget-input { width:110px; min-height:40px; text-align:right; padding:6px 10px; font-size:16px; }
+
+/* chart */
+.bars { display:flex; align-items:flex-end; gap:8px; height:150px; }
+.bar-col { flex:1; display:flex; flex-direction:column; align-items:center; gap:6px; height:100%; }
+.bar-pair { flex:1; display:flex; align-items:flex-end; gap:3px; width:100%; justify-content:center; }
+.bar { width:40%; max-width:18px; border-radius:2px 2px 0 0; }
+.legend { display:flex; gap:16px; margin-top:12px; font-size:11.5px; color:var(--soft); }
+.legend span { display:flex; align-items:center; gap:6px; }
+.legend i { width:10px; height:10px; border-radius:2px; display:inline-block; }
+
+/* navigation */
+.bottom-nav { position:fixed; left:0; right:0; bottom:0; z-index:30; background:var(--card); border-top:1px solid var(--line);
+  padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.bottom-nav-inner { max-width:560px; margin:0 auto; display:grid; grid-template-columns:repeat(4,1fr); }
+.nav-btn { min-height:60px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px;
+  background:transparent; border:none; font-size:11px; font-weight:500; color:var(--faint); position:relative; }
+.nav-btn[aria-current="page"] { color:var(--ink); }
+.nav-btn[aria-current="page"]::before { content:""; position:absolute; top:0; width:28px; height:3px; border-radius:0 0 3px 3px; background:var(--gold); }
+.fab { position:fixed; z-index:31; right:max(18px, calc(50% - 392px)); bottom:calc(78px + env(safe-area-inset-bottom));
+  width:58px; height:58px; border-radius:50%; border:none; background:var(--ink); color:var(--paper);
+  display:flex; align-items:center; justify-content:center; box-shadow:var(--shadow); }
+.fab:active { transform:scale(.94); }
+
+/* sheet */
+.backdrop { position:fixed; inset:0; z-index:60; background:rgba(0,0,0,.5); display:flex; align-items:flex-end; justify-content:center; animation:fadeIn .18s ease-out; }
+.sheet { width:100%; max-width:520px; max-height:94vh; max-height:94dvh; overflow-y:auto; overscroll-behavior:contain;
+  background:var(--card); border-radius:20px 20px 0 0; padding:6px 20px calc(20px + env(safe-area-inset-bottom));
+  animation:slideUp .22s ease-out; box-shadow:var(--shadow); }
+.sheet-handle { padding:10px 0 8px; display:flex; justify-content:center; touch-action:none; }
+.sheet-handle i { width:40px; height:5px; border-radius:3px; background:var(--line); display:block; }
+.sheet-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; }
+.sheet-head h2 { margin:0; font-family:'Fraunces',Georgia,serif; font-size:20px; }
+.amount-wrap { display:flex; align-items:baseline; justify-content:center; gap:6px; padding:14px 0 10px; }
+.amount-sym { font-family:'IBM Plex Mono',ui-monospace,monospace; font-size:22px; color:var(--soft); }
+.amount-input { width:100%; max-width:260px; border:none; background:transparent; outline:none; text-align:center;
+  font-family:'IBM Plex Mono',ui-monospace,monospace; font-size:40px; font-weight:600; padding:0; min-width:0; }
+.amount-input::placeholder { color:var(--line); }
+.cat-grid { display:flex; flex-wrap:wrap; gap:8px; }
+.sheet label.lbl { display:block; margin:16px 0 8px; font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--soft); font-weight:600; }
+.form-error { margin:12px 0 0; font-size:13px; color:var(--expense); }
+
+/* toast */
+.toast { position:fixed; z-index:70; left:50%; transform:translateX(-50%); bottom:calc(88px + env(safe-area-inset-bottom));
+  background:var(--ink); color:var(--paper); padding:12px 16px; border-radius:12px; font-size:13.5px; display:flex; align-items:center; gap:14px;
+  max-width:calc(100vw - 32px); box-shadow:var(--shadow); animation:fadeIn .15s ease-out; }
+.toast button { background:transparent; border:none; color:var(--gold); font-weight:600; display:flex; align-items:center; gap:4px; font-size:13.5px; min-height:32px; padding:0 4px; }
+.app[data-theme="dark"] .toast button { color:#8a6a1f; }
+
+@keyframes fadeIn { from { opacity:0 } to { opacity:1 } }
+@keyframes slideUp { from { transform:translateY(40px); opacity:.6 } to { transform:none; opacity:1 } }
+
+@media (min-width:760px) {
+  .brand p { display:block; }
+  .backdrop { align-items:center; }
+  .sheet { border-radius:16px; }
+  .month-label { font-size:19px; min-width:170px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .app *, .app *::before, .app *::after { animation:none !important; transition:none !important; }
+}
+`;
+
+/* ------------------------------------------------------------------ */
 /* App                                                                 */
 /* ------------------------------------------------------------------ */
-const emptyForm = () => ({
-  description: "",
-  amount: "",
-  type: "expense",
-  category: "Food",
-  date: localISO(),
-  repeat: false,
-});
-
 export default function App() {
   const [entries, setEntries] = useState(null);
   const [budgets, setBudgets] = useState({});
   const [recurring, setRecurring] = useState([]);
-  const [settings, setSettings] = useState({ currency: "USD", theme: "light" });
+  const [settings, setSettings] = useState({ currency: "USD", theme: "system" });
   const [loaded, setLoaded] = useState(false);
 
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState("home");
   const [period, setPeriod] = useState(currentMonthKey()); // "YYYY-MM" or "all"
   const [filterType, setFilterType] = useState("all");
   const [filterCategory, setFilterCategory] = useState("all");
   const [sortBy, setSortBy] = useState("date-desc");
   const [search, setSearch] = useState("");
 
-  const [form, setForm] = useState(emptyForm());
-  const [editingId, setEditingId] = useState(null);
-  const [formError, setFormError] = useState("");
-
+  const [sheet, setSheet] = useState(null); // null | { entry: Entry | null }
   const [toast, setToast] = useState(null); // { message, undo }
+  const [installEvt, setInstallEvt] = useState(null);
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false
+  );
+
   const toastTimer = useRef(null);
   const fileInput = useRef(null);
 
-  const T = settings.theme === "dark" ? DARK : LIGHT;
+  const resolvedTheme = settings.theme === "system" ? (systemDark ? "dark" : "light") : settings.theme;
 
   const money = useMemo(() => {
-    const nf = new Intl.NumberFormat(undefined, {
-      style: "currency",
-      currency: settings.currency,
-    });
+    const nf = new Intl.NumberFormat(undefined, { style: "currency", currency: settings.currency });
     return (n) => nf.format(n);
   }, [settings.currency]);
 
-  /* ---------- fonts ---------- */
+  const currencySymbol = useMemo(() => {
+    try {
+      const parts = new Intl.NumberFormat(undefined, {
+        style: "currency", currency: settings.currency,
+      }).formatToParts(0);
+      return parts.find((p) => p.type === "currency")?.value || settings.currency;
+    } catch {
+      return settings.currency;
+    }
+  }, [settings.currency]);
+
+  /* ---------- theme plumbing ---------- */
   useEffect(() => {
-    const l1 = document.createElement("link");
-    l1.rel = "stylesheet";
-    l1.href =
-      "https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,700;0,9..144,900;1,9..144,500&family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600&display=swap";
-    document.head.appendChild(l1);
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const h = (e) => setSystemDark(e.matches);
+    mq.addEventListener?.("change", h);
+    return () => mq.removeEventListener?.("change", h);
+  }, []);
+
+  useEffect(() => {
+    const bg = THEME_COLORS[resolvedTheme];
+    document.documentElement.style.backgroundColor = bg;
+    document.documentElement.style.colorScheme = resolvedTheme;
+    let meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "theme-color";
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute("content", bg);
+  }, [resolvedTheme]);
+
+  /* ---------- install prompt ---------- */
+  useEffect(() => {
+    const onPrompt = (e) => {
+      e.preventDefault();
+      setInstallEvt(e);
+    };
+    const onInstalled = () => setInstallEvt(null);
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("appinstalled", onInstalled);
     return () => {
-      document.head.removeChild(l1);
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("appinstalled", onInstalled);
     };
   }, []);
 
-  /* ---------- load ---------- */
+  const isStandalone =
+    window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
+  const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent || "");
+
+  const installApp = async () => {
+    if (!installEvt) return;
+    installEvt.prompt();
+    try {
+      await installEvt.userChoice;
+    } finally {
+      setInstallEvt(null);
+    }
+  };
+
+  /* ---------- load / persist ---------- */
   useEffect(() => {
     setEntries(readStore("ledger-entries", null) || makeSeed());
     setBudgets(readStore("ledger-budgets", {}));
     setRecurring(readStore("ledger-recurring", []));
     const saved = readStore("ledger-settings", null);
-    if (saved) setSettings((s) => ({ ...s, ...saved }));
-    else if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
-      setSettings((s) => ({ ...s, theme: "dark" }));
+    if (saved) {
+      setSettings((s) => ({
+        currency: CURRENCIES.includes(saved.currency) ? saved.currency : s.currency,
+        theme: ["system", "light", "dark"].includes(saved.theme) ? saved.theme : s.theme,
+      }));
     }
     setLoaded(true);
   }, []);
 
-  /* ---------- persist ---------- */
   useEffect(() => {
     if (loaded && entries !== null) writeStore("ledger-entries", entries);
   }, [entries, loaded]);
@@ -242,7 +460,7 @@ export default function App() {
     if (loaded) writeStore("ledger-settings", settings);
   }, [settings, loaded]);
 
-  /* ---------- apply due recurring entries ---------- */
+  /* ---------- apply due recurring entries (also when the app is reopened) ---------- */
   useEffect(() => {
     if (!loaded || recurring.length === 0) return;
     const { newEntries, updated, changed } = applyRecurring(recurring);
@@ -265,6 +483,16 @@ export default function App() {
   }, []);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
+  /* ---------- lock page scroll while the sheet is open ---------- */
+  useEffect(() => {
+    if (!sheet) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, [sheet]);
+
   /* ---------- derived data ---------- */
   const allEntries = entries || [];
 
@@ -286,30 +514,26 @@ export default function App() {
     return { income, expense, net, savingsRate: income > 0 ? (net / income) * 100 : null };
   }, [inPeriod]);
 
-  const expenseByCategory = useMemo(() => {
-    const map = {};
-    inPeriod.forEach((e) => {
-      if (e.type === "expense") map[e.category] = (map[e.category] || 0) + e.amount;
-    });
-    return Object.entries(map)
-      .map(([category, total]) => ({ category, total }))
-      .sort((a, b) => b.total - a.total);
-  }, [inPeriod]);
+  const sumBy = useCallback(
+    (type) => {
+      const map = {};
+      inPeriod.forEach((e) => {
+        if (e.type === type) map[e.category] = (map[e.category] || 0) + e.amount;
+      });
+      return Object.entries(map)
+        .map(([category, total]) => ({ category, total }))
+        .sort((a, b) => b.total - a.total);
+    },
+    [inPeriod]
+  );
+  const expenseByCategory = useMemo(() => sumBy("expense"), [sumBy]);
+  const incomeByCategory = useMemo(() => sumBy("income"), [sumBy]);
 
-  const incomeByCategory = useMemo(() => {
-    const map = {};
-    inPeriod.forEach((e) => {
-      if (e.type === "income") map[e.category] = (map[e.category] || 0) + e.amount;
-    });
-    return Object.entries(map)
-      .map(([category, total]) => ({ category, total }))
-      .sort((a, b) => b.total - a.total);
-  }, [inPeriod]);
+  const budgetMonth = period === "all" ? currentMonthKey() : period;
 
   const trend = useMemo(() => {
-    const end = period === "all" ? currentMonthKey() : period;
     const months = [];
-    for (let i = 5; i >= 0; i--) months.push(shiftMonth(end, -i));
+    for (let i = 5; i >= 0; i--) months.push(shiftMonth(budgetMonth, -i));
     const rows = months.map((m) => {
       let income = 0, expense = 0;
       allEntries.forEach((e) => {
@@ -322,10 +546,9 @@ export default function App() {
     });
     const max = rows.reduce((mx, r) => Math.max(mx, r.income, r.expense), 0) || 1;
     return { rows, max };
-  }, [allEntries, period]);
+  }, [allEntries, budgetMonth]);
 
-  const budgetMonth = period === "all" ? currentMonthKey() : period;
-  const spentThisBudgetMonth = useMemo(() => {
+  const spentByCat = useMemo(() => {
     const map = {};
     allEntries.forEach((e) => {
       if (e.type === "expense" && e.date.startsWith(budgetMonth)) {
@@ -336,22 +559,27 @@ export default function App() {
   }, [allEntries, budgetMonth]);
 
   const overBudget = useMemo(
-    () =>
-      Object.entries(budgets).filter(
-        ([cat, limit]) => limit > 0 && (spentThisBudgetMonth[cat] || 0) > limit
-      ),
-    [budgets, spentThisBudgetMonth]
+    () => Object.entries(budgets).filter(([cat, limit]) => limit > 0 && (spentByCat[cat] || 0) > limit),
+    [budgets, spentByCat]
   );
+
+  const budgetSummary = useMemo(() => {
+    let limit = 0, spent = 0;
+    Object.entries(budgets).forEach(([cat, l]) => {
+      if (l > 0) {
+        limit += l;
+        spent += spentByCat[cat] || 0;
+      }
+    });
+    return { limit, spent };
+  }, [budgets, spentByCat]);
 
   const visibleList = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = inPeriod
-      .filter((e) => (filterType === "all" ? true : e.type === filterType))
-      .filter((e) => (filterCategory === "all" ? true : e.category === filterCategory))
-      .filter(
-        (e) =>
-          !q || e.description.toLowerCase().includes(q) || e.category.toLowerCase().includes(q)
-      );
+      .filter((e) => filterType === "all" || e.type === filterType)
+      .filter((e) => filterCategory === "all" || e.category === filterCategory)
+      .filter((e) => !q || e.description.toLowerCase().includes(q) || e.category.toLowerCase().includes(q));
     const sorters = {
       "date-desc": (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0),
       "date-asc": (a, b) => (a.date > b.date ? 1 : a.date < b.date ? -1 : 0),
@@ -361,89 +589,66 @@ export default function App() {
     return [...list].sort(sorters[sortBy]);
   }, [inPeriod, filterType, filterCategory, search, sortBy]);
 
-  const listTotal = useMemo(
-    () => visibleList.reduce((s, e) => s + (e.type === "income" ? e.amount : -e.amount), 0),
-    [visibleList]
+  const groups = useMemo(() => {
+    if (!sortBy.startsWith("date")) return [{ key: "all", label: null, items: visibleList }];
+    const out = [];
+    visibleList.forEach((e) => {
+      const last = out[out.length - 1];
+      if (last && last.key === e.date) last.items.push(e);
+      else out.push({ key: e.date, label: dayLabel(e.date), items: [e] });
+    });
+    return out;
+  }, [visibleList, sortBy]);
+
+  const recent = useMemo(
+    () => [...inPeriod].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 5),
+    [inPeriod]
   );
 
   /* ---------- actions ---------- */
-  const resetForm = () => {
-    setForm(emptyForm());
-    setEditingId(null);
-    setFormError("");
+  const openNew = () => {
+    vibrate();
+    setSheet({ entry: null });
   };
-
-  const submitEntry = (ev) => {
-    ev.preventDefault();
-    const amt = parseFloat(form.amount);
-    if (!form.description.trim()) return setFormError("Give the entry a description.");
-    if (!form.amount || isNaN(amt) || amt <= 0)
-      return setFormError("Enter an amount greater than zero.");
-    if (!form.date) return setFormError("Pick a date.");
-
-    const data = {
-      date: form.date,
-      description: form.description.trim(),
-      category: form.category,
-      type: form.type,
-      amount: Math.round(amt * 100) / 100,
-    };
-
-    if (editingId) {
-      setEntries((prev) => prev.map((e) => (e.id === editingId ? { ...e, ...data } : e)));
-      showToast("Entry updated.");
-    } else if (form.repeat) {
-      const template = {
-        id: uid(),
-        description: data.description,
-        category: data.category,
-        type: data.type,
-        amount: data.amount,
-        day: parseInt(data.date.slice(8, 10), 10),
-        startMonth: data.date.slice(0, 7),
-        lastApplied: null,
-      };
-      setRecurring((prev) => [...prev, template]);
-      showToast("Recurring entry created.");
-    } else {
-      setEntries((prev) => [...(prev || []), { id: uid(), ...data }]);
-    }
-    resetForm();
-  };
-
-  const startEdit = (e) => {
-    setEditingId(e.id);
-    setForm({
-      description: e.description,
-      amount: String(e.amount),
-      type: e.type,
-      category: e.category,
-      date: e.date,
-      repeat: false,
-    });
-    setFormError("");
-    setTab("transactions");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
+  const openEdit = (entry) => setSheet({ entry });
+  const closeSheet = useCallback(() => setSheet(null), []);
 
   const removeEntry = (entry) => {
     setEntries((prev) => prev.filter((e) => e.id !== entry.id));
-    if (editingId === entry.id) resetForm();
     showToast(`Deleted "${entry.description}".`, () => {
       setEntries((prev) => [...prev, entry]);
       setToast(null);
     });
   };
 
-  const setType = (t) =>
-    setForm((f) => {
-      const valid = (t === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES).includes(f.category);
-      return {
-        ...f,
-        type: t,
-        category: valid ? f.category : t === "income" ? "Salary" : "Food",
-      };
-    });
+  const saveFromSheet = (data, repeat) => {
+    if (sheet?.entry) {
+      setEntries((prev) => prev.map((e) => (e.id === sheet.entry.id ? { ...e, ...data } : e)));
+      showToast("Entry updated.");
+    } else if (repeat) {
+      setRecurring((prev) => [
+        ...prev,
+        {
+          id: uid(),
+          description: data.description,
+          category: data.category,
+          type: data.type,
+          amount: data.amount,
+          day: parseInt(data.date.slice(8, 10), 10),
+          startMonth: data.date.slice(0, 7),
+          lastApplied: null,
+        },
+      ]);
+      showToast("Recurring entry created.");
+    } else {
+      setEntries((prev) => [...(prev || []), { id: uid(), ...data }]);
+      showToast(`Added ${data.type === "income" ? "income" : "expense"}.`);
+    }
+    // make sure the saved entry is visible
+    if (period !== "all" && !data.date.startsWith(period)) setPeriod(data.date.slice(0, 7));
+    vibrate(15);
+    closeSheet();
+  };
 
   const exportCSV = () => {
     const header = ["Date", "Description", "Category", "Type", "Amount"];
@@ -478,10 +683,10 @@ export default function App() {
               (e.type === "income" || e.type === "expense") && Number.isFinite(e.amount)
           )
           .map((e) => ({ ...e, id: e.id || uid() }));
+        if (!window.confirm(`Replace all current data with ${clean.length} entries from this backup?`)) return;
         setEntries(clean);
         setBudgets(data.budgets && typeof data.budgets === "object" ? data.budgets : {});
         setRecurring(Array.isArray(data.recurring) ? data.recurring : []);
-        if (data.settings) setSettings((s) => ({ ...s, ...data.settings }));
         showToast(`Restored ${clean.length} entries.`);
       } catch {
         showToast("That file isn't a valid Ledger backup.");
@@ -490,859 +695,571 @@ export default function App() {
     reader.readAsText(file);
   };
 
+  const eraseAll = () => {
+    if (!window.confirm("Erase all entries, budgets and recurring items on this device? This can't be undone.")) return;
+    setEntries([]);
+    setBudgets({});
+    setRecurring([]);
+    showToast("All data erased.");
+  };
+
   const today = new Date().toLocaleDateString(undefined, {
     weekday: "long", year: "numeric", month: "long", day: "numeric",
   });
 
-  /* ---------- shared style bits ---------- */
-  const eyebrow = {
-    margin: "0 0 14px",
-    fontSize: 11,
-    letterSpacing: "0.12em",
-    textTransform: "uppercase",
-    color: T.inkSoft,
-    fontWeight: 600,
-  };
-  const card = { background: T.card, border: `1px solid ${T.paperLine}`, padding: "20px 24px" };
-  const iconBtn = {
-    border: `1px solid ${T.paperLine}`,
-    background: "transparent",
-    color: T.inkSoft,
-    borderRadius: 3,
-    padding: "6px 10px",
-    cursor: "pointer",
-    display: "flex",
-    alignItems: "center",
-    gap: 6,
-    fontSize: 12.5,
-    fontFamily: "'Inter', sans-serif",
-  };
+  const signed = (n) => `${n < 0 ? "\u2212" : ""}${money(Math.abs(n))}`;
+  const periodTitle = period === "all" ? "All time" : monthLabel(period);
 
-  const categoryOptions = form.type === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const NAV = [
+    { key: "home", label: "Home", Icon: Home },
+    { key: "activity", label: "Activity", Icon: List },
+    { key: "budgets", label: "Budgets", Icon: PiggyBank },
+    { key: "more", label: "More", Icon: Settings },
+  ];
+
+  const periodChips = (
+    <div className="chips" role="group" aria-label="Period">
+      <button
+        className={`chip${period === currentMonthKey() ? " active" : ""}`}
+        onClick={() => setPeriod(currentMonthKey())}
+      >
+        This month
+      </button>
+      <button className={`chip${period === "all" ? " active" : ""}`} onClick={() => setPeriod("all")}>
+        All time
+      </button>
+    </div>
+  );
+
+  const alertBanner = overBudget.length > 0 && (
+    <div className="alert" role="alert">
+      <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+      <span>
+        Over budget in {monthLabel(budgetMonth)}:{" "}
+        {overBudget
+          .map(([cat, limit]) => `${cat} (${money(spentByCat[cat])} of ${money(limit)})`)
+          .join(", ")}
+        .
+      </span>
+    </div>
+  );
 
   /* ================================================================ */
   return (
-    <div
-      style={{
-        fontFamily: "'Inter', sans-serif",
-        background: T.paper,
-        color: T.ink,
-        minHeight: "100vh",
-      }}
-    >
-      <style>{`
-        .ledger-input, .ledger-select {
-          background: transparent;
-          border: none;
-          border-bottom: 1.5px solid ${T.paperLine};
-          padding: 8px 2px;
-          font-family: 'Inter', sans-serif;
-          font-size: 14px;
-          color: ${T.ink};
-          outline: none;
-          width: 100%;
-          transition: border-color 0.15s ease;
-        }
-        .ledger-input:focus, .ledger-select:focus { border-bottom-color: ${T.gold}; }
-        .ledger-input::placeholder { color: ${T.inkFaint}; }
-        .ledger-select { cursor: pointer; }
-        .ledger-select option { background: ${T.card}; color: ${T.ink}; }
-        .row-hover .row-actions { opacity: 0; transition: opacity 0.15s ease; }
-        .row-hover:hover .row-actions, .row-hover:focus-within .row-actions { opacity: 1; }
-        @media (hover: none) { .row-hover .row-actions { opacity: 1; } }
-        .tab-btn, .type-btn, .filter-tab { cursor: pointer; transition: all 0.15s ease; font-family: 'Inter', sans-serif; }
-        input[type="date"] { color-scheme: ${settings.theme}; }
-        button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid ${T.gold}; outline-offset: 2px; }
-        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
-        @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
-      `}</style>
+    <div className="app" data-theme={resolvedTheme}>
+      <style>{CSS}</style>
 
-      <div style={{ maxWidth: 820, margin: "0 auto", padding: "40px 24px 100px" }}>
-        {/* Header */}
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-end",
-            borderBottom: `2px solid ${T.ink}`,
-            paddingBottom: 16,
-            flexWrap: "wrap",
-            gap: 12,
-          }}
-        >
-          <div>
-            <h1
-              style={{
-                fontFamily: "'Fraunces', serif",
-                fontWeight: 700,
-                fontSize: 34,
-                letterSpacing: "-0.01em",
-                margin: 0,
-              }}
-            >
-              The Ledger
-            </h1>
-            <p style={{ margin: "4px 0 0", fontSize: 13, color: T.inkSoft }}>
-              A running record of what comes in and what goes out.
-            </p>
+      {/* Top bar */}
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand">
+            <h1>The Ledger</h1>
+            <p>{today}</p>
           </div>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 10 }}>
-            <p
-              style={{
-                fontFamily: "'IBM Plex Mono', monospace",
-                fontSize: 12,
-                color: T.inkSoft,
-                margin: 0,
-              }}
-            >
-              {today}
-            </p>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
-              <select
-                aria-label="Currency"
-                value={settings.currency}
-                onChange={(e) => setSettings((s) => ({ ...s, currency: e.target.value }))}
-                style={{ ...iconBtn, appearance: "auto", background: T.card, color: T.ink }}
-              >
-                {CURRENCIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
-              <button
-                style={iconBtn}
-                aria-label="Toggle dark mode"
-                onClick={() =>
-                  setSettings((s) => ({ ...s, theme: s.theme === "dark" ? "light" : "dark" }))
-                }
-              >
-                {settings.theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
-              </button>
-              <button style={iconBtn} onClick={exportCSV} title="Download all entries as CSV">
-                <Download size={14} /> CSV
-              </button>
-              <button style={iconBtn} onClick={exportBackup} title="Download a full backup">
-                <Download size={14} /> Backup
-              </button>
-              <button style={iconBtn} onClick={() => fileInput.current?.click()} title="Restore a backup">
-                <Upload size={14} /> Restore
-              </button>
-              <input
-                ref={fileInput}
-                type="file"
-                accept="application/json,.json"
-                onChange={importBackup}
-                style={{ display: "none" }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Period navigator */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            margin: "20px 0 4px",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+          <div className="month-nav">
             <button
-              style={{ ...iconBtn, padding: 6 }}
+              className="icon-btn"
               aria-label="Previous month"
               disabled={period === "all"}
               onClick={() => setPeriod((p) => shiftMonth(p, -1))}
             >
-              <ChevronLeft size={16} />
+              <ChevronLeft size={20} />
             </button>
-            <span
-              style={{
-                fontFamily: "'Fraunces', serif",
-                fontSize: 20,
-                fontWeight: 700,
-                minWidth: 170,
-                textAlign: "center",
-              }}
-            >
-              {period === "all" ? "All time" : monthLabel(period)}
-            </span>
             <button
-              style={{ ...iconBtn, padding: 6 }}
+              className="month-label"
+              aria-label={period === "all" ? "Showing all time. Tap to show this month" : "Tap to show all time"}
+              onClick={() => setPeriod((p) => (p === "all" ? currentMonthKey() : "all"))}
+            >
+              {period === "all" ? "All time" : monthLabel(period, true) + " " + period.slice(0, 4)}
+            </button>
+            <button
+              className="icon-btn"
               aria-label="Next month"
               disabled={period === "all"}
               onClick={() => setPeriod((p) => shiftMonth(p, 1))}
             >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
-              style={iconBtn}
-              onClick={() => setPeriod(currentMonthKey())}
-              disabled={period === currentMonthKey()}
-            >
-              This month
-            </button>
-            <button
-              style={{
-                ...iconBtn,
-                background: period === "all" ? T.ink : "transparent",
-                color: period === "all" ? T.paper : T.inkSoft,
-              }}
-              onClick={() => setPeriod(period === "all" ? currentMonthKey() : "all")}
-            >
-              All time
+              <ChevronRight size={20} />
             </button>
           </div>
         </div>
+      </header>
 
-        {/* Balance strip */}
-        <div
-          style={{
-            background: T.card,
-            border: `1px solid ${T.paperLine}`,
-            borderLeft: `4px solid ${T.margin}`,
-            padding: "28px 28px 28px 32px",
-            margin: "16px 0 20px",
-            backgroundImage: `repeating-linear-gradient(${T.card} 0 35px, ${T.paperLine} 35px 36px)`,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 20,
-            }}
-          >
-            <div>
-              <p style={{ ...eyebrow, margin: "0 0 6px" }}>Current balance (all time)</p>
-              <p
-                style={{
-                  margin: 0,
-                  fontFamily: "'IBM Plex Mono', monospace",
-                  fontWeight: 600,
-                  fontSize: 38,
-                  color: overall.balance >= 0 ? T.ink : T.expense,
-                  lineHeight: 1,
-                  background: T.card,
-                  display: "inline-block",
-                  padding: "2px 6px 2px 0",
-                }}
-              >
-                {overall.balance < 0 ? "−" : ""}
-                {money(Math.abs(overall.balance))}
-              </p>
-            </div>
-            <div style={{ display: "flex", gap: 24, background: T.card, padding: "4px 8px" }}>
-              <Stat
-                T={T}
-                icon={<TrendingUp size={15} />}
-                label="Income"
-                color={T.income}
-                value={money(totals.income)}
-              />
-              <Stat
-                T={T}
-                icon={<TrendingDown size={15} />}
-                label="Expense"
-                color={T.expense}
-                value={money(totals.expense)}
-              />
-              <Stat
-                T={T}
-                icon={<Wallet size={15} />}
-                label="Net"
-                color={totals.net >= 0 ? T.income : T.expense}
-                value={`${totals.net < 0 ? "−" : ""}${money(Math.abs(totals.net))}`}
-              />
-            </div>
-          </div>
-        </div>
+      <main className="content">
+        {/* ================= HOME ================= */}
+        {tab === "home" && (
+          <div className="stack">
+            {periodChips}
 
-        {/* Over-budget alert */}
-        {overBudget.length > 0 && (
-          <div
-            role="alert"
-            style={{
-              display: "flex",
-              gap: 10,
-              alignItems: "flex-start",
-              background: T.expenseSoft,
-              border: `1px solid ${T.expense}`,
-              color: T.expense,
-              padding: "10px 14px",
-              marginBottom: 20,
-              fontSize: 13,
-            }}
-          >
-            <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-            <span>
-              Over budget in {monthLabel(budgetMonth)}:{" "}
-              {overBudget
-                .map(([cat, limit]) => `${cat} (${money(spentThisBudgetMonth[cat])} of ${money(limit)})`)
-                .join(", ")}
-              .
-            </span>
-          </div>
-        )}
+            <section className="hero">
+              <p className="eyebrow" style={{ marginBottom: 6 }}>Balance · all time</p>
+              <p className={`hero-balance${overall.balance < 0 ? " neg" : ""}`}>{signed(overall.balance)}</p>
+              <div className="stats" aria-label={`Totals for ${periodTitle}`}>
+                <div>
+                  <div className="stat-label income"><TrendingUp size={13} /> Income</div>
+                  <p className="stat-value income">{money(totals.income)}</p>
+                </div>
+                <div>
+                  <div className="stat-label expense"><TrendingDown size={13} /> Expense</div>
+                  <p className="stat-value expense">{money(totals.expense)}</p>
+                </div>
+                <div>
+                  <div className={`stat-label ${totals.net >= 0 ? "income" : "expense"}`}><Wallet size={13} /> Net</div>
+                  <p className={`stat-value ${totals.net >= 0 ? "income" : "expense"}`}>{signed(totals.net)}</p>
+                </div>
+              </div>
+            </section>
 
-        {/* Tabs */}
-        <div
-          role="tablist"
-          style={{ display: "flex", gap: 2, borderBottom: `1px solid ${T.paperLine}`, marginBottom: 24, overflowX: "auto" }}
-        >
-          {[
-            { key: "overview", label: "Overview" },
-            { key: "transactions", label: "Transactions" },
-            { key: "budgets", label: "Budgets" },
-            { key: "recurring", label: `Recurring${recurring.length ? ` (${recurring.length})` : ""}` },
-          ].map((t) => (
-            <button
-              key={t.key}
-              role="tab"
-              aria-selected={tab === t.key}
-              className="tab-btn"
-              onClick={() => setTab(t.key)}
-              style={{
-                border: "none",
-                background: "transparent",
-                padding: "10px 16px",
-                fontSize: 13.5,
-                fontWeight: 500,
-                color: tab === t.key ? T.ink : T.inkSoft,
-                borderBottom: `2px solid ${tab === t.key ? T.gold : "transparent"}`,
-                marginBottom: -1,
-                whiteSpace: "nowrap",
-              }}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+            {alertBanner}
 
-        {/* ================= OVERVIEW ================= */}
-        {tab === "overview" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
             <div className="grid-2">
-              <div style={card}>
-                <p style={eyebrow}>Spending by category</p>
+              <div className="card">
+                <p className="eyebrow">Spending by category</p>
                 {expenseByCategory.length === 0 ? (
-                  <Empty T={T} text="No expenses in this period." />
+                  <p className="empty">No expenses in this period.</p>
                 ) : (
-                  <Donut T={T} data={expenseByCategory} money={money} />
+                  <Donut data={expenseByCategory} money={money} />
                 )}
               </div>
 
-              <div style={card}>
-                <p style={eyebrow}>Last 6 months</p>
-                <div style={{ display: "flex", alignItems: "flex-end", gap: 10, height: 150 }}>
+              <div className="card">
+                <p className="eyebrow">Last 6 months</p>
+                <div className="bars">
                   {trend.rows.map((r) => (
-                    <div
-                      key={r.month}
-                      style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 6, height: "100%" }}
-                    >
+                    <div className="bar-col" key={r.month}>
                       <div
-                        style={{ flex: 1, display: "flex", alignItems: "flex-end", gap: 3, width: "100%", justifyContent: "center" }}
-                        title={`${monthLabel(r.month)} — Income ${money(r.income)}, Expense ${money(r.expense)}`}
+                        className="bar-pair"
+                        title={`${monthLabel(r.month)}: income ${money(r.income)}, expense ${money(r.expense)}`}
                       >
                         <div
-                          style={{
-                            width: "40%",
-                            maxWidth: 18,
-                            height: `${(r.income / trend.max) * 100}%`,
-                            minHeight: r.income ? 2 : 0,
-                            background: T.income,
-                            borderRadius: "2px 2px 0 0",
-                          }}
+                          className="bar"
+                          style={{ height: `${(r.income / trend.max) * 100}%`, minHeight: r.income ? 2 : 0, background: "var(--income)" }}
                         />
                         <div
-                          style={{
-                            width: "40%",
-                            maxWidth: 18,
-                            height: `${(r.expense / trend.max) * 100}%`,
-                            minHeight: r.expense ? 2 : 0,
-                            background: T.expense,
-                            borderRadius: "2px 2px 0 0",
-                          }}
+                          className="bar"
+                          style={{ height: `${(r.expense / trend.max) * 100}%`, minHeight: r.expense ? 2 : 0, background: "var(--expense)" }}
                         />
                       </div>
-                      <span style={{ fontSize: 11, color: r.month === budgetMonth ? T.ink : T.inkFaint, fontWeight: r.month === budgetMonth ? 600 : 400 }}>
+                      <span style={{ fontSize: 11, color: r.month === budgetMonth ? "var(--ink)" : "var(--faint)", fontWeight: r.month === budgetMonth ? 600 : 400 }}>
                         {monthLabel(r.month, true)}
                       </span>
                     </div>
                   ))}
                 </div>
-                <div style={{ display: "flex", gap: 16, marginTop: 12, fontSize: 11.5, color: T.inkSoft }}>
-                  <Legend color={T.income} label="Income" />
-                  <Legend color={T.expense} label="Expense" />
+                <div className="legend">
+                  <span><i style={{ background: "var(--income)" }} /> Income</span>
+                  <span><i style={{ background: "var(--expense)" }} /> Expense</span>
                 </div>
               </div>
             </div>
 
             <div className="grid-2">
-              <div style={card}>
-                <p style={eyebrow}>Snapshot</p>
-                <Row T={T} label="Savings rate" value={totals.savingsRate === null ? "—" : `${totals.savingsRate.toFixed(0)}%`} />
-                <Row T={T} label="Transactions" value={inPeriod.length} />
-                <Row
-                  T={T}
-                  label="Largest expense"
-                  value={(() => {
-                    const ex = inPeriod.filter((e) => e.type === "expense");
-                    if (!ex.length) return "—";
-                    const big = ex.reduce((a, b) => (b.amount > a.amount ? b : a));
-                    return `${big.description} · ${money(big.amount)}`;
-                  })()}
-                />
-                <Row
-                  T={T}
-                  label="Top income source"
-                  value={incomeByCategory[0] ? `${incomeByCategory[0].category} · ${money(incomeByCategory[0].total)}` : "—"}
-                />
+              <div className="card">
+                <p className="eyebrow">Snapshot · {periodTitle}</p>
+                <div className="kv">
+                  <span>Savings rate</span>
+                  <span className="mono">{totals.savingsRate === null ? "—" : `${totals.savingsRate.toFixed(0)}%`}</span>
+                </div>
+                <div className="kv"><span>Transactions</span><span className="mono">{inPeriod.length}</span></div>
+                <div className="kv">
+                  <span>Largest expense</span>
+                  <span className="mono">
+                    {(() => {
+                      const ex = inPeriod.filter((e) => e.type === "expense");
+                      if (!ex.length) return "—";
+                      const big = ex.reduce((a, b) => (b.amount > a.amount ? b : a));
+                      return `${big.description} · ${money(big.amount)}`;
+                    })()}
+                  </span>
+                </div>
+                <div className="kv">
+                  <span>Top income</span>
+                  <span className="mono">
+                    {incomeByCategory[0] ? `${incomeByCategory[0].category} · ${money(incomeByCategory[0].total)}` : "—"}
+                  </span>
+                </div>
               </div>
 
-              <div style={card}>
-                <p style={eyebrow}>Recent activity</p>
-                {inPeriod.length === 0 ? (
-                  <Empty T={T} text="Nothing posted in this period." />
+              <div className="card" style={{ padding: "18px 0 6px" }}>
+                <p className="eyebrow" style={{ padding: "0 18px" }}>Recent activity</p>
+                {recent.length === 0 ? (
+                  <p className="empty" style={{ padding: "0 18px" }}>Nothing posted in this period.</p>
                 ) : (
-                  [...inPeriod]
-                    .sort((a, b) => (a.date < b.date ? 1 : -1))
-                    .slice(0, 5)
-                    .map((e) => (
-                      <div
-                        key={e.id}
-                        style={{ display: "flex", justifyContent: "space-between", gap: 10, padding: "7px 0", borderBottom: `1px solid ${T.paperLine}`, fontSize: 13.5 }}
-                      >
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          <span style={{ color: T.inkFaint, fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, marginRight: 8 }}>
-                            {fmtDate(e.date)}
-                          </span>
-                          {e.description}
-                        </span>
-                        <span style={{ fontFamily: "'IBM Plex Mono', monospace", color: e.type === "income" ? T.income : T.expense, flexShrink: 0 }}>
-                          {e.type === "income" ? "+" : "−"}{money(e.amount)}
-                        </span>
-                      </div>
-                    ))
+                  recent.map((e) => (
+                    <button key={e.id} className="tx" style={{ borderRadius: 0 }} onClick={() => openEdit(e)}>
+                      <span className="avatar" style={{ background: catColor(e.category) }}>{e.category[0]}</span>
+                      <span className="tx-main">
+                        <div className="tx-title">{e.description}</div>
+                        <div className="tx-sub">{shortDate(e.date)} · {e.category}</div>
+                      </span>
+                      <span className={`tx-amt ${e.type}`}>
+                        {e.type === "income" ? "+" : "\u2212"}{money(e.amount)}
+                      </span>
+                    </button>
+                  ))
                 )}
-                <button
-                  style={{ ...iconBtn, marginTop: 14 }}
-                  onClick={() => setTab("transactions")}
-                >
-                  <Plus size={14} /> Add or view all
-                </button>
+                <div style={{ padding: "8px 14px 12px" }}>
+                  <button className="chip" onClick={() => setTab("activity")}>See all activity</button>
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* ================= TRANSACTIONS ================= */}
-        {tab === "transactions" && (
-          <>
-            <form onSubmit={submitEntry} style={{ ...card, marginBottom: 24 }}>
-              <p style={eyebrow}>{editingId ? "Edit entry" : "Post a new entry"}</p>
-              <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "0 20px" }}>
-                <input
-                  className="ledger-input"
-                  placeholder="What was it for?"
-                  aria-label="Description"
-                  value={form.description}
-                  onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-                />
-                <input
-                  className="ledger-input"
-                  placeholder="0.00"
-                  aria-label="Amount"
-                  inputMode="decimal"
-                  value={form.amount}
-                  onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
-                  style={{ fontFamily: "'IBM Plex Mono', monospace" }}
-                />
-              </div>
+        {/* ================= ACTIVITY ================= */}
+        {tab === "activity" && (
+          <div className="stack">
+            {periodChips}
 
-              <div style={{ display: "flex", gap: 16, marginTop: 16, flexWrap: "wrap", alignItems: "center" }}>
-                <div style={{ display: "flex", gap: 8 }}>
-                  {["income", "expense"].map((t) => {
-                    const active = form.type === t;
-                    const col = t === "income" ? T.income : T.expense;
-                    return (
-                      <button
-                        type="button"
-                        key={t}
-                        className="type-btn"
-                        onClick={() => setType(t)}
-                        style={{
-                          border: `1.5px solid ${active ? col : T.paperLine}`,
-                          background: active ? (t === "income" ? T.incomeSoft : T.expenseSoft) : "transparent",
-                          color: active ? col : T.inkSoft,
-                          borderRadius: 3,
-                          padding: "7px 14px",
-                          fontSize: 13,
-                          fontWeight: 500,
-                          textTransform: "capitalize",
-                        }}
-                      >
-                        {t}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <select
-                  className="ledger-select"
-                  aria-label="Category"
-                  style={{ width: 150, flex: "0 0 auto" }}
-                  value={form.category}
-                  onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}
+            <div className="chips" role="group" aria-label="Type">
+              {[
+                { key: "all", label: "All" },
+                { key: "income", label: "Income" },
+                { key: "expense", label: "Expense" },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  className={`chip${filterType === f.key ? " active" : ""}`}
+                  onClick={() => setFilterType(f.key)}
                 >
-                  {categoryOptions.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-
-                <input
-                  type="date"
-                  aria-label="Date"
-                  className="ledger-select"
-                  style={{ width: 150, flex: "0 0 auto", fontFamily: "'IBM Plex Mono', monospace", fontSize: 13 }}
-                  value={form.date}
-                  onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
-                />
-
-                {!editingId && (
-                  <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13, color: T.inkSoft, cursor: "pointer" }}>
-                    <input
-                      type="checkbox"
-                      checked={form.repeat}
-                      onChange={(e) => setForm((f) => ({ ...f, repeat: e.target.checked }))}
-                    />
-                    <Repeat size={13} /> Repeat monthly
-                  </label>
-                )}
-
-                <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-                  {editingId && (
-                    <button
-                      type="button"
-                      onClick={resetForm}
-                      style={{ ...iconBtn, padding: "9px 14px" }}
-                    >
-                      Cancel
-                    </button>
-                  )}
-                  <button
-                    type="submit"
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 6,
-                      background: T.ink,
-                      color: T.paper,
-                      border: "none",
-                      borderRadius: 3,
-                      padding: "9px 18px",
-                      fontSize: 13,
-                      fontWeight: 500,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {editingId ? (
-                      <>Save changes</>
-                    ) : (
-                      <>
-                        <Plus size={15} /> Post entry
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-              {formError && (
-                <p role="alert" style={{ margin: "10px 0 0", fontSize: 12.5, color: T.expense }}>
-                  {formError}
-                </p>
-              )}
-            </form>
-
-            {/* Filters */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4, flexWrap: "wrap", gap: 12 }}>
-              <div style={{ display: "flex", gap: 4 }}>
-                {[
-                  { key: "all", label: "All" },
-                  { key: "income", label: "Income" },
-                  { key: "expense", label: "Expense" },
-                ].map((f) => (
-                  <button
-                    key={f.key}
-                    className="filter-tab"
-                    onClick={() => setFilterType(f.key)}
-                    style={{
-                      border: "none",
-                      background: filterType === f.key ? T.ink : "transparent",
-                      color: filterType === f.key ? T.paper : T.inkSoft,
-                      borderRadius: 3,
-                      padding: "6px 13px",
-                      fontSize: 12.5,
-                      fontWeight: 500,
-                    }}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-              <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
-                <select
-                  className="ledger-select"
-                  aria-label="Filter by category"
-                  style={{ width: 130, fontSize: 13 }}
-                  value={filterCategory}
-                  onChange={(e) => setFilterCategory(e.target.value)}
-                >
-                  <option value="all">All categories</option>
-                  {CATEGORIES.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                </select>
-                <select
-                  className="ledger-select"
-                  aria-label="Sort"
-                  style={{ width: 130, fontSize: 13 }}
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value)}
-                >
-                  <option value="date-desc">Newest first</option>
-                  <option value="date-asc">Oldest first</option>
-                  <option value="amount-desc">Largest first</option>
-                  <option value="amount-asc">Smallest first</option>
-                </select>
-                <div style={{ position: "relative", width: 170 }}>
-                  <Search size={14} style={{ position: "absolute", left: 6, top: "50%", transform: "translateY(-50%)", color: T.inkFaint }} />
-                  <input
-                    className="ledger-input"
-                    placeholder="Search entries"
-                    aria-label="Search entries"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    style={{ paddingLeft: 24, fontSize: 13 }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* List */}
-            <div style={{ borderTop: `1px solid ${T.ink}`, marginTop: 8 }}>
-              {visibleList.length === 0 && (
-                <div style={{ padding: "40px 4px", textAlign: "center" }}>
-                  <p style={{ fontFamily: "'Fraunces', serif", fontSize: 18, margin: "0 0 4px", color: T.inkSoft }}>
-                    No entries here yet.
-                  </p>
-                  <p style={{ fontSize: 13, color: T.inkFaint, margin: 0 }}>
-                    Post one above, or adjust the month and filters.
-                  </p>
-                </div>
-              )}
-              {visibleList.map((e) => (
-                <div
-                  key={e.id}
-                  className="row-hover"
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 12,
-                    padding: "13px 2px",
-                    borderBottom: `1px solid ${T.paperLine}`,
-                    background: editingId === e.id ? T.incomeSoft : "transparent",
-                  }}
-                >
-                  <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12, color: T.inkFaint, width: 52, flexShrink: 0 }}>
-                    {fmtDate(e.date)}
-                  </span>
-                  <span style={{ fontSize: 14, flexShrink: 1, minWidth: 0, maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {e.description}
-                    {e.recurringId && <Repeat size={11} style={{ marginLeft: 6, color: T.inkFaint, verticalAlign: "middle" }} aria-label="Recurring" />}
-                  </span>
-                  <span style={{ fontSize: 11, color: T.inkSoft, border: `1px solid ${T.paperLine}`, borderRadius: 3, padding: "2px 8px", flexShrink: 0 }}>
-                    {e.category}
-                  </span>
-                  <span style={{ flexGrow: 1, borderBottom: `1px dotted ${T.paperLine}`, margin: "0 4px", minWidth: 12 }} />
-                  <span
-                    style={{
-                      fontFamily: "'IBM Plex Mono', monospace",
-                      fontSize: 14.5,
-                      fontWeight: 500,
-                      color: e.type === "income" ? T.income : T.expense,
-                      flexShrink: 0,
-                    }}
-                  >
-                    {e.type === "income" ? "+" : "\u2212"}{money(e.amount)}
-                  </span>
-                  <span className="row-actions" style={{ display: "flex", flexShrink: 0 }}>
-                    <button
-                      onClick={() => startEdit(e)}
-                      aria-label={`Edit entry: ${e.description}`}
-                      style={{ border: "none", background: "transparent", color: T.inkFaint, cursor: "pointer", padding: 4, display: "flex" }}
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      onClick={() => removeEntry(e)}
-                      aria-label={`Delete entry: ${e.description}`}
-                      style={{ border: "none", background: "transparent", color: T.inkFaint, cursor: "pointer", padding: 4, display: "flex" }}
-                    >
-                      <X size={14} />
-                    </button>
-                  </span>
-                </div>
+                  {f.label}
+                </button>
               ))}
             </div>
-            {visibleList.length > 0 && (
-              <p style={{ textAlign: "right", margin: "12px 2px 0", fontSize: 12.5, color: T.inkSoft }}>
-                {visibleList.length} {visibleList.length === 1 ? "entry" : "entries"} · net{" "}
-                <span style={{ fontFamily: "'IBM Plex Mono', monospace", color: listTotal >= 0 ? T.income : T.expense }}>
-                  {listTotal < 0 ? "−" : ""}{money(Math.abs(listTotal))}
-                </span>
-              </p>
+
+            <div className="field-row">
+              <div className="search-wrap">
+                <Search size={16} />
+                <input
+                  className="field"
+                  type="search"
+                  placeholder="Search entries"
+                  aria-label="Search entries"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
+              <select
+                className="field"
+                aria-label="Filter by category"
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
+              >
+                <option value="all">All categories</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+              <select
+                className="field"
+                aria-label="Sort"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+              >
+                <option value="date-desc">Newest first</option>
+                <option value="date-asc">Oldest first</option>
+                <option value="amount-desc">Largest first</option>
+                <option value="amount-asc">Smallest first</option>
+              </select>
+            </div>
+
+            {visibleList.length === 0 ? (
+              <div className="card" style={{ textAlign: "center", padding: "36px 18px" }}>
+                <p className="serif" style={{ fontSize: 18, margin: "0 0 4px", color: "var(--soft)" }}>No entries here yet.</p>
+                <p className="muted" style={{ margin: "0 0 16px" }}>Tap + to post one, or change the month and filters.</p>
+                <button className="btn" onClick={openNew}><Plus size={16} /> New entry</button>
+              </div>
+            ) : (
+              <div>
+                {groups.map((g) => {
+                  const net = g.items.reduce((s, e) => s + (e.type === "income" ? e.amount : -e.amount), 0);
+                  return (
+                    <div key={g.key}>
+                      {g.label && (
+                        <div className="group-head">
+                          <span>{g.label}</span>
+                          <span className="mono">{signed(net)}</span>
+                        </div>
+                      )}
+                      <div className="tx-list" style={{ marginBottom: g.label ? 0 : 0 }}>
+                        {g.items.map((e) => (
+                          <button key={e.id} className="tx" onClick={() => openEdit(e)} aria-label={`Edit ${e.description}`}>
+                            <span className="avatar" style={{ background: catColor(e.category) }}>{e.category[0]}</span>
+                            <span className="tx-main">
+                              <div className="tx-title">{e.description}</div>
+                              <div className="tx-sub">
+                                {!g.label && <span>{shortDate(e.date)} ·</span>}
+                                <span>{e.category}</span>
+                                {e.recurringId && <Repeat size={11} aria-label="Recurring" />}
+                              </div>
+                            </span>
+                            <span className={`tx-amt ${e.type}`}>
+                              {e.type === "income" ? "+" : "\u2212"}{money(e.amount)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+                <p className="muted" style={{ textAlign: "right", margin: "12px 4px 0" }}>
+                  {visibleList.length} {visibleList.length === 1 ? "entry" : "entries"} · net{" "}
+                  <span className={`mono ${visibleList.reduce((s, e) => s + (e.type === "income" ? e.amount : -e.amount), 0) >= 0 ? "income" : "expense"}`}>
+                    {signed(visibleList.reduce((s, e) => s + (e.type === "income" ? e.amount : -e.amount), 0))}
+                  </span>
+                </p>
+              </div>
             )}
-          </>
+          </div>
         )}
 
         {/* ================= BUDGETS ================= */}
         {tab === "budgets" && (
-          <div style={card}>
-            <p style={eyebrow}>Monthly budgets · {monthLabel(budgetMonth)}</p>
-            <p style={{ margin: "0 0 18px", fontSize: 13, color: T.inkSoft }}>
-              Set a monthly limit per category. Leave blank for no limit.
-            </p>
-            <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-              {EXPENSE_CATEGORIES.map((cat) => {
-                const limit = budgets[cat] || 0;
-                const spent = spentThisBudgetMonth[cat] || 0;
-                const pct = limit > 0 ? Math.min((spent / limit) * 100, 100) : 0;
-                const over = limit > 0 && spent > limit;
-                const near = limit > 0 && !over && spent / limit >= 0.8;
-                const barColor = over ? T.expense : near ? T.gold : T.income;
-                return (
-                  <div key={cat}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                      <span style={{ fontSize: 14, width: 110, fontWeight: 500 }}>{cat}</span>
-                      <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 12.5, color: over ? T.expense : T.inkSoft, flexGrow: 1 }}>
-                        {money(spent)}
-                        {limit > 0 && ` of ${money(limit)}`}
-                        {over && ` · ${money(spent - limit)} over`}
-                        {limit > 0 && !over && ` · ${money(limit - spent)} left`}
+          <div className="stack">
+            {alertBanner}
+            <div className="card">
+              <p className="eyebrow">Monthly budgets · {monthLabel(budgetMonth)}</p>
+              {budgetSummary.limit > 0 ? (
+                <>
+                  <div className="budget-top">
+                    <span className="mono" style={{ fontSize: 15 }}>
+                      {money(budgetSummary.spent)} <span className="muted">of {money(budgetSummary.limit)}</span>
+                    </span>
+                    <span className={`mono ${budgetSummary.spent > budgetSummary.limit ? "expense" : "income"}`} style={{ fontSize: 13 }}>
+                      {budgetSummary.spent > budgetSummary.limit
+                        ? `${money(budgetSummary.spent - budgetSummary.limit)} over`
+                        : `${money(budgetSummary.limit - budgetSummary.spent)} left`}
+                    </span>
+                  </div>
+                  <div className="progress">
+                    <div
+                      style={{
+                        width: `${Math.min((budgetSummary.spent / budgetSummary.limit) * 100, 100)}%`,
+                        background: budgetSummary.spent > budgetSummary.limit ? "var(--expense)" : "var(--income)",
+                      }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <p className="muted" style={{ margin: 0 }}>
+                  Set a monthly limit for any category below. Leave it blank for no limit.
+                </p>
+              )}
+            </div>
+
+            {EXPENSE_CATEGORIES.map((cat) => {
+              const limit = budgets[cat] || 0;
+              const spent = spentByCat[cat] || 0;
+              const pct = limit > 0 ? Math.min((spent / limit) * 100, 100) : 0;
+              const over = limit > 0 && spent > limit;
+              const near = limit > 0 && !over && spent / limit >= 0.8;
+              const barColor = over ? "var(--expense)" : near ? "var(--gold)" : "var(--income)";
+              return (
+                <div className="card" key={cat} style={{ padding: "14px 16px" }}>
+                  <div className="budget-top">
+                    <span style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 500 }}>
+                      <span className="avatar" style={{ background: catColor(cat), width: 30, height: 30, fontSize: 12 }}>{cat[0]}</span>
+                      {cat}
+                    </span>
+                    <input
+                      className="field budget-input mono"
+                      aria-label={`${cat} monthly budget`}
+                      placeholder="No limit"
+                      inputMode="decimal"
+                      value={budgets[cat] ?? ""}
+                      onChange={(ev) => {
+                        const raw = ev.target.value.replace(/[^0-9.,]/g, "");
+                        const v = parseAmount(raw);
+                        setBudgets((b) => {
+                          const next = { ...b };
+                          if (raw === "" || isNaN(v) || v <= 0) delete next[cat];
+                          else next[cat] = v;
+                          return next;
+                        });
+                      }}
+                    />
+                  </div>
+                  <p className={`mono ${over ? "expense" : ""}`} style={{ margin: "10px 0 0", fontSize: 12.5, color: over ? undefined : "var(--soft)" }}>
+                    {money(spent)}
+                    {limit > 0 && ` of ${money(limit)}`}
+                    {over && ` · ${money(spent - limit)} over`}
+                    {limit > 0 && !over && ` · ${money(limit - spent)} left`}
+                  </p>
+                  {limit > 0 && (
+                    <div className="progress">
+                      <div style={{ width: `${pct}%`, background: barColor }} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* ================= MORE ================= */}
+        {tab === "more" && (
+          <div className="stack">
+            <div className="card">
+              <p className="eyebrow">Appearance</p>
+              <div className="seg" role="group" aria-label="Theme">
+                {[
+                  { key: "system", label: "Auto", Icon: Monitor },
+                  { key: "light", label: "Light", Icon: Sun },
+                  { key: "dark", label: "Dark", Icon: Moon },
+                ].map(({ key, label, Icon }) => (
+                  <button
+                    key={key}
+                    className={settings.theme === key ? "active" : ""}
+                    aria-pressed={settings.theme === key}
+                    onClick={() => setSettings((s) => ({ ...s, theme: key }))}
+                  >
+                    <Icon size={15} /> {label}
+                  </button>
+                ))}
+              </div>
+              <p className="eyebrow" style={{ margin: "18px 0 8px" }}>Currency</p>
+              <select
+                className="field"
+                aria-label="Currency"
+                value={settings.currency}
+                onChange={(e) => setSettings((s) => ({ ...s, currency: e.target.value }))}
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="card">
+              <p className="eyebrow">Recurring entries</p>
+              <p className="muted" style={{ margin: "0 0 8px" }}>
+                These post automatically each month. Create one by switching on “Repeat monthly” when you add an entry.
+              </p>
+              {recurring.length === 0 ? (
+                <p className="empty">No recurring entries yet.</p>
+              ) : (
+                recurring.map((r) => (
+                  <div key={r.id} className="kv" style={{ alignItems: "center" }}>
+                    <span style={{ color: "var(--ink)", display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                      <Repeat size={14} style={{ flexShrink: 0, color: "var(--faint)" }} />
+                      <span style={{ minWidth: 0 }}>
+                        <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.description}</div>
+                        <div className="muted" style={{ fontSize: 12 }}>{r.category} · day {r.day} each month</div>
                       </span>
-                      <input
-                        className="ledger-input"
-                        aria-label={`${cat} monthly budget`}
-                        placeholder="No limit"
-                        inputMode="decimal"
-                        style={{ width: 100, fontFamily: "'IBM Plex Mono', monospace", textAlign: "right" }}
-                        value={budgets[cat] ?? ""}
-                        onChange={(ev) => {
-                          const raw = ev.target.value;
-                          const v = parseFloat(raw);
-                          setBudgets((b) => {
-                            const next = { ...b };
-                            if (raw === "" || isNaN(v) || v <= 0) delete next[cat];
-                            else next[cat] = v;
-                            return next;
+                    </span>
+                    <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                      <span className={`mono ${r.type}`}>{r.type === "income" ? "+" : "\u2212"}{money(r.amount)}</span>
+                      <button
+                        className="icon-btn"
+                        aria-label={`Stop recurring entry: ${r.description}`}
+                        onClick={() => {
+                          setRecurring((prev) => prev.filter((x) => x.id !== r.id));
+                          showToast(`Stopped "${r.description}". Past entries are kept.`, () => {
+                            setRecurring((prev) => [...prev, r]);
+                            setToast(null);
                           });
                         }}
-                      />
-                    </div>
-                    {limit > 0 && (
-                      <div style={{ height: 6, background: T.paperLine, borderRadius: 2, overflow: "hidden", marginTop: 8 }}>
-                        <div style={{ width: `${pct}%`, height: "100%", background: barColor, transition: "width 0.3s ease" }} />
-                      </div>
-                    )}
+                      >
+                        <X size={16} />
+                      </button>
+                    </span>
                   </div>
-                );
-              })}
+                ))
+              )}
+            </div>
+
+            {!isStandalone && (installEvt || isIOS) && (
+              <div className="card">
+                <p className="eyebrow">Install</p>
+                {installEvt ? (
+                  <>
+                    <p className="muted" style={{ margin: "0 0 12px" }}>
+                      Add The Ledger to your home screen to open it like a normal app, even offline.
+                    </p>
+                    <button className="btn btn-block" onClick={installApp}><Smartphone size={18} /> Install app</button>
+                  </>
+                ) : (
+                  <p className="muted" style={{ margin: 0 }}>
+                    On iPhone or iPad: tap the Share button in Safari, then choose “Add to Home Screen”.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="card">
+              <p className="eyebrow">Your data</p>
+              <p className="muted" style={{ margin: "0 0 12px" }}>
+                Everything is stored on this device only. Make a backup before switching phones or clearing browser data.
+              </p>
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <button className="btn btn-block" onClick={exportCSV}><Download size={18} /> Export entries (CSV)</button>
+                <button className="btn btn-block" onClick={exportBackup}><Download size={18} /> Save full backup</button>
+                <button className="btn btn-block" onClick={() => fileInput.current?.click()}><Upload size={18} /> Restore from backup</button>
+                <button className="btn btn-block btn-danger" onClick={eraseAll}><Trash2 size={18} /> Erase all data</button>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={importBackup}
+                  style={{ display: "none" }}
+                />
+              </div>
             </div>
           </div>
         )}
+      </main>
 
-        {/* ================= RECURRING ================= */}
-        {tab === "recurring" && (
-          <div style={card}>
-            <p style={eyebrow}>Recurring entries</p>
-            <p style={{ margin: "0 0 14px", fontSize: 13, color: T.inkSoft }}>
-              These post automatically each month on the chosen day. Create one by ticking
-              “Repeat monthly” when you post a new entry.
-            </p>
-            {recurring.length === 0 ? (
-              <Empty T={T} text="No recurring entries yet." />
-            ) : (
-              recurring.map((r) => (
-                <div
-                  key={r.id}
-                  className="row-hover"
-                  style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 2px", borderBottom: `1px solid ${T.paperLine}`, flexWrap: "wrap" }}
-                >
-                  <Repeat size={14} color={T.inkFaint} />
-                  <span style={{ fontSize: 14, flexGrow: 1 }}>
-                    {r.description}
-                    <span style={{ color: T.inkFaint, fontSize: 12, marginLeft: 8 }}>
-                      {r.category} · day {r.day} of each month
-                    </span>
-                  </span>
-                  <span style={{ fontFamily: "'IBM Plex Mono', monospace", fontSize: 14, color: r.type === "income" ? T.income : T.expense }}>
-                    {r.type === "income" ? "+" : "−"}{money(r.amount)}
-                  </span>
-                  <button
-                    onClick={() => {
-                      setRecurring((prev) => prev.filter((x) => x.id !== r.id));
-                      showToast(`Stopped "${r.description}". Past entries are kept.`, () => {
-                        setRecurring((prev) => [...prev, r]);
-                        setToast(null);
-                      });
-                    }}
-                    aria-label={`Stop recurring entry: ${r.description}`}
-                    style={{ border: "none", background: "transparent", color: T.inkFaint, cursor: "pointer", padding: 4, display: "flex" }}
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </div>
+      {/* Floating add button */}
+      {!sheet && (tab === "home" || tab === "activity") && (
+        <button className="fab" onClick={openNew} aria-label="Add entry">
+          <Plus size={26} />
+        </button>
+      )}
+
+      {/* Bottom navigation */}
+      <nav className="bottom-nav" aria-label="Main">
+        <div className="bottom-nav-inner">
+          {NAV.map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              className="nav-btn"
+              aria-current={tab === key ? "page" : undefined}
+              onClick={() => {
+                setTab(key);
+                window.scrollTo({ top: 0 });
+              }}
+            >
+              <Icon size={22} strokeWidth={tab === key ? 2.4 : 1.8} />
+              {label}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      {/* Entry sheet */}
+      {sheet && (
+        <EntrySheet
+          key={sheet.entry ? sheet.entry.id : "new"}
+          entry={sheet.entry}
+          currencySymbol={currencySymbol}
+          onSave={saveFromSheet}
+          onDelete={
+            sheet.entry
+              ? () => {
+                  removeEntry(sheet.entry);
+                  closeSheet();
+                }
+              : null
+          }
+          onClose={closeSheet}
+        />
+      )}
 
       {/* Toast */}
       {toast && (
-        <div
-          role="status"
-          style={{
-            position: "fixed",
-            bottom: 24,
-            left: "50%",
-            transform: "translateX(-50%)",
-            background: T.ink,
-            color: T.paper,
-            padding: "10px 16px",
-            borderRadius: 4,
-            fontSize: 13,
-            display: "flex",
-            alignItems: "center",
-            gap: 14,
-            boxShadow: "0 6px 20px rgba(0,0,0,0.25)",
-            maxWidth: "90vw",
-            zIndex: 50,
-          }}
-        >
+        <div className="toast" role="status">
           <span>{toast.message}</span>
           {toast.undo && (
-            <button
-              onClick={toast.undo}
-              style={{ border: "none", background: "transparent", color: T.gold, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 4, fontSize: 13 }}
-            >
-              <Undo2 size={13} /> Undo
-            </button>
+            <button onClick={toast.undo}><Undo2 size={14} /> Undo</button>
           )}
         </div>
       )}
@@ -1351,57 +1268,214 @@ export default function App() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Small presentational components                                     */
+/* Add / edit sheet                                                    */
 /* ------------------------------------------------------------------ */
-function Stat({ T, icon, label, color, value }) {
+function EntrySheet({ entry, currencySymbol, onSave, onDelete, onClose }) {
+  const [form, setForm] = useState(() =>
+    entry
+      ? {
+          description: entry.description,
+          amount: String(entry.amount),
+          type: entry.type,
+          category: entry.category,
+          date: entry.date,
+          repeat: false,
+        }
+      : { description: "", amount: "", type: "expense", category: "Food", date: localISO(), repeat: false }
+  );
+  const [error, setError] = useState("");
+  const [dragY, setDragY] = useState(0);
+  const startY = useRef(null);
+  const amountRef = useRef(null);
+
+  useEffect(() => {
+    if (entry) return;
+    const t = setTimeout(() => amountRef.current?.focus(), 250);
+    return () => clearTimeout(t);
+  }, [entry]);
+
+  useEffect(() => {
+    const h = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [onClose]);
+
+  const setType = (t) =>
+    setForm((f) => {
+      const list = t === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+      return { ...f, type: t, category: list.includes(f.category) ? f.category : list[0] };
+    });
+
+  const submit = (ev) => {
+    ev.preventDefault();
+    const amt = parseAmount(form.amount);
+    if (!form.amount || isNaN(amt) || amt <= 0) return setError("Enter an amount greater than zero.");
+    if (!form.description.trim()) return setError("Give the entry a description.");
+    if (!form.date) return setError("Pick a date.");
+    onSave(
+      {
+        date: form.date,
+        description: form.description.trim(),
+        category: form.category,
+        type: form.type,
+        amount: Math.round(amt * 100) / 100,
+      },
+      form.repeat
+    );
+  };
+
+  const onTouchStart = (e) => {
+    startY.current = e.touches[0].clientY;
+  };
+  const onTouchMove = (e) => {
+    if (startY.current === null) return;
+    setDragY(Math.max(0, e.touches[0].clientY - startY.current));
+  };
+  const onTouchEnd = () => {
+    if (dragY > 90) onClose();
+    setDragY(0);
+    startY.current = null;
+  };
+
+  const categories = form.type === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+
   return (
-    <div>
-      <div style={{ display: "flex", alignItems: "center", gap: 6, color }}>
-        {icon}
-        <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase" }}>
-          {label}
-        </span>
-      </div>
-      <p style={{ margin: "4px 0 0", fontFamily: "'IBM Plex Mono', monospace", fontSize: 16, fontWeight: 500, color }}>
-        {value}
-      </p>
+    <div
+      className="backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <form
+        className="sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label={entry ? "Edit entry" : "New entry"}
+        onSubmit={submit}
+        style={dragY ? { transform: `translateY(${dragY}px)`, transition: "none" } : undefined}
+      >
+        <div className="sheet-handle" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
+          <i />
+        </div>
+        <div className="sheet-head">
+          <h2>{entry ? "Edit entry" : "New entry"}</h2>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="seg" role="group" aria-label="Type">
+          {["expense", "income"].map((t) => (
+            <button
+              type="button"
+              key={t}
+              className={`${form.type === t ? "active" : ""} is-${t}`}
+              aria-pressed={form.type === t}
+              onClick={() => setType(t)}
+              style={{ textTransform: "capitalize" }}
+            >
+              {t === "income" ? <TrendingUp size={15} /> : <TrendingDown size={15} />} {t}
+            </button>
+          ))}
+        </div>
+
+        <div className="amount-wrap">
+          <span className="amount-sym">{currencySymbol}</span>
+          <input
+            ref={amountRef}
+            className={`amount-input ${form.type}`}
+            inputMode="decimal"
+            placeholder="0.00"
+            aria-label="Amount"
+            value={form.amount}
+            onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value.replace(/[^0-9.,]/g, "") }))}
+          />
+        </div>
+
+        <input
+          className="field"
+          placeholder="What was it for?"
+          aria-label="Description"
+          autoComplete="off"
+          enterKeyHint="done"
+          value={form.description}
+          onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+        />
+
+        <label className="lbl">Category</label>
+        <div className="cat-grid" role="group" aria-label="Category">
+          {categories.map((c) => (
+            <button
+              type="button"
+              key={c}
+              className={`chip${form.category === c ? " active" : ""}`}
+              aria-pressed={form.category === c}
+              onClick={() => setForm((f) => ({ ...f, category: c }))}
+            >
+              <span className="dot" style={{ background: catColor(c) }} />
+              {c}
+            </button>
+          ))}
+        </div>
+
+        <label className="lbl" htmlFor="entry-date">Date</label>
+        <input
+          id="entry-date"
+          type="date"
+          className="field mono"
+          value={form.date}
+          onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
+        />
+
+        {!entry && (
+          <div className="toggle-row" style={{ marginTop: 8 }}>
+            <span style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14.5 }}>
+              <Repeat size={16} color="var(--soft)" /> Repeat monthly
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={form.repeat}
+              aria-label="Repeat monthly"
+              className="switch"
+              onClick={() => setForm((f) => ({ ...f, repeat: !f.repeat }))}
+            />
+          </div>
+        )}
+
+        {error && <p className="form-error" role="alert">{error}</p>}
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 18 }}>
+          <button type="submit" className={`btn btn-primary is-${form.type}`}>
+            {entry ? "Save changes" : form.repeat ? "Create recurring entry" : "Add entry"}
+          </button>
+          {onDelete && (
+            <button type="button" className="btn btn-danger" onClick={onDelete}>
+              <Trash2 size={16} /> Delete entry
+            </button>
+          )}
+        </div>
+      </form>
     </div>
   );
 }
 
-function Row({ T, label, value }) {
-  return (
-    <div style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "8px 0", borderBottom: `1px solid ${T.paperLine}`, fontSize: 13.5 }}>
-      <span style={{ color: T.inkSoft }}>{label}</span>
-      <span style={{ fontFamily: "'IBM Plex Mono', monospace", textAlign: "right" }}>{value}</span>
-    </div>
-  );
-}
-
-function Empty({ T, text }) {
-  return <p style={{ margin: "12px 0", fontSize: 13, color: T.inkFaint }}>{text}</p>;
-}
-
-function Legend({ color, label }) {
-  return (
-    <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-      <span style={{ width: 10, height: 10, background: color, borderRadius: 2, display: "inline-block" }} />
-      {label}
-    </span>
-  );
-}
-
-function Donut({ T, data, money }) {
+/* ------------------------------------------------------------------ */
+/* Donut chart                                                         */
+/* ------------------------------------------------------------------ */
+function Donut({ data, money }) {
   const total = data.reduce((s, d) => s + d.total, 0);
   const R = 52;
   const C = 2 * Math.PI * R;
   let offset = 0;
   return (
-    <div style={{ display: "flex", gap: 20, alignItems: "center", flexWrap: "wrap" }}>
-      <svg width="140" height="140" viewBox="0 0 140 140" role="img" aria-label="Spending by category">
+    <div style={{ display: "flex", gap: 18, alignItems: "center", flexWrap: "wrap", justifyContent: "center" }}>
+      <svg width="148" height="148" viewBox="0 0 140 140" role="img" aria-label="Spending by category">
         <g transform="rotate(-90 70 70)">
-          <circle cx="70" cy="70" r={R} fill="none" stroke={T.paperLine} strokeWidth="18" />
-          {data.map((d, i) => {
+          <circle cx="70" cy="70" r={R} fill="none" style={{ stroke: "var(--line)" }} strokeWidth="18" />
+          {data.map((d) => {
             const len = (d.total / total) * C;
             const seg = (
               <circle
@@ -1410,7 +1484,7 @@ function Donut({ T, data, money }) {
                 cy="70"
                 r={R}
                 fill="none"
-                stroke={CHART_COLORS[i % CHART_COLORS.length]}
+                stroke={catColor(d.category)}
                 strokeWidth="18"
                 strokeDasharray={`${len} ${C - len}`}
                 strokeDashoffset={-offset}
@@ -1420,21 +1494,26 @@ function Donut({ T, data, money }) {
             return seg;
           })}
         </g>
-        <text x="70" y="66" textAnchor="middle" fontSize="10" fill={T.inkSoft} fontFamily="Inter, sans-serif">
+        <text x="70" y="64" textAnchor="middle" fontSize="9" style={{ fill: "var(--soft)" }} letterSpacing="1">
           SPENT
         </text>
-        <text x="70" y="84" textAnchor="middle" fontSize="12" fontWeight="600" fill={T.ink} fontFamily="'IBM Plex Mono', monospace">
+        <text
+          x="70"
+          y="82"
+          textAnchor="middle"
+          fontSize={money(total).length > 10 ? 10 : 12}
+          fontWeight="600"
+          style={{ fill: "var(--ink)", fontFamily: "'IBM Plex Mono', monospace" }}
+        >
           {money(total)}
         </text>
       </svg>
-      <div style={{ flex: 1, minWidth: 140, display: "flex", flexDirection: "column", gap: 6 }}>
-        {data.slice(0, 6).map((d, i) => (
-          <div key={d.category} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5 }}>
-            <span style={{ width: 10, height: 10, borderRadius: 2, background: CHART_COLORS[i % CHART_COLORS.length], flexShrink: 0 }} />
-            <span style={{ flexGrow: 1, color: T.inkSoft }}>{d.category}</span>
-            <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>
-              {((d.total / total) * 100).toFixed(0)}%
-            </span>
+      <div style={{ flex: "1 1 140px", minWidth: 140, display: "flex", flexDirection: "column", gap: 8 }}>
+        {data.slice(0, 6).map((d) => (
+          <div key={d.category} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+            <span style={{ width: 10, height: 10, borderRadius: 2, background: catColor(d.category), flexShrink: 0 }} />
+            <span style={{ flexGrow: 1, color: "var(--soft)" }}>{d.category}</span>
+            <span className="mono">{((d.total / total) * 100).toFixed(0)}%</span>
           </div>
         ))}
       </div>
